@@ -1580,15 +1580,15 @@ test('feedback decay is frame-rate-independent (per-second exponent of delta)', 
   assert.equal(found, true, `renderer read-back alpha must equal decayPerSecond ** (delta*speed)`);
 });
 
-test('a low maxFps coalesces ticks without discarding elapsed time (pendingDelta remainder)', async () => {
-  // Regression: re-clamping renderDelta to MAX_DELTA_SECONDS must not discard
-  // the unused remainder — `elapsed` (the `time` given to render()) has to
-  // keep advancing by the FULL accumulated interval every tick, or playback
-  // runs at a fraction of real speed under any maxFps low enough that a
-  // render's pendingDelta exceeds the 50ms clamp (maxFps < 20). Plasma's field
-  // is a pure function of `time` (src/effects/plasma/renderer.js), so two runs
-  // that both cover the same wall-clock span must land on the same final
-  // frame regardless of how the ticks were paced/coalesced along the way.
+test('a low maxFps does not discard elapsed time (`time`-based effects)', async () => {
+  // Regression: clamping the accumulated pendingDelta before handing it to
+  // render() (and dropping the unused remainder) made `elapsed` — the `time`
+  // given to render() — advance slower than real time whenever maxFps is low
+  // enough that a render's pendingDelta exceeds MAX_DELTA_SECONDS (maxFps <
+  // 20). Plasma's field is a pure function of `time`
+  // (src/effects/plasma/renderer.js), so two runs that both cover the same
+  // wall-clock span must land on nearly the same final frame regardless of
+  // how the ticks were paced/coalesced along the way.
   async function finalFramePixels(maxFps) {
     const environment = createEnvironment();
     await loadBundle('../dist/effects/plasma.js', environment);
@@ -1619,6 +1619,50 @@ test('a low maxFps coalesces ticks without discarding elapsed time (pendingDelta
   const meanDiff = diffSum / throttled.length;
   assert.ok(meanDiff < 12,
     `throttled maxFps must not fall behind real elapsed time (mean channel diff ${meanDiff}, expected < 12)`);
+});
+
+test('a low maxFps does not discard delta either (`delta`-driven effects)', async () => {
+  // Codex-review regression (round 2): an earlier fix advanced `elapsed`
+  // (`time`) by the full accumulated pendingDelta but still re-clamped the
+  // per-call `delta` to MAX_DELTA_SECONDS and dropped the remainder. That
+  // silently slowed every delta-driven effect (feedback decay, fire,
+  // starfield, tunnel, sine-scroller) below maxFps:20, even though `time`
+  // (and so plasma, the previous regression test) looked correct. The fix:
+  // pendingDelta is not re-clamped at all — the whole accumulated interval is
+  // handed to render() as `delta`, exactly like `time`. Verify via feedback's
+  // read-back alpha (a pure function of the summed `delta`s it receives, see
+  // "feedback decay is frame-rate-independent" above): total decay over ~1s
+  // of wall-clock time must match ~1s of accumulated delta, at any maxFps.
+  async function totalDeltaSeconds(maxFps) {
+    const decay = 0.4;
+    const environment = createEnvironment();
+    await loadBundle('../dist/effects/feedback.js', environment);
+    const canvas = environment.createCanvas('#demo', 48, 32);
+    const controller = environment.sandbox.Demoscene.feedback(canvas, {
+      config: { runtime: { maxFps }, feedback: { decayPerSecond: decay }, motion: { speed: 1 } }
+    });
+    // 3 seconds of a 60 Hz scheduler so maxFps:5 (200ms/render) still gets
+    // several renders in the window, each with a pendingDelta well above the
+    // 50ms clamp.
+    for (let ms = 0; ms <= 3000; ms += 17) environment.flush(ms);
+    const buffers = environment.canvases.filter((candidate) => candidate !== canvas);
+    let total = 0;
+    for (const buffer of buffers) {
+      for (const op of buffer.context.compositeOps) {
+        if (op.op === 'globalAlpha') total += Math.log(op.value) / Math.log(decay);
+      }
+    }
+    controller.destroy();
+    return total;
+  }
+
+  const lowFps = await totalDeltaSeconds(5); // pendingDelta reaches ~200ms per render, well above the 50ms clamp
+  const highFps = await totalDeltaSeconds(60);
+  // Regression discarded everything past 50ms per rendered interval (a small
+  // fraction of real time at maxFps:5); require the low-maxFps total to stay
+  // close to the high-maxFps total, not collapse to a small fraction of it.
+  assert.ok(lowFps > highFps * 0.8,
+    `low maxFps must not discard accumulated delta (maxFps:5 totalled ${lowFps}s vs maxFps:60's ${highFps}s)`);
 });
 
 test('feedback resize/reset reinitializes both buffers without stale dimensions', async () => {

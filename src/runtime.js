@@ -246,18 +246,22 @@ export function mountEffect(target, rendererFactory, config, selection = null) {
         return;
       }
       lastRenderTimestamp = timestamp;
-      // pendingDelta accumulates already-clamped per-tick deltas across ticks
-      // skipped by maxFps pacing, so it can exceed MAX_DELTA_SECONDS even
-      // though every individual tick was capped. `elapsed` (the `time` given
-      // to render()) must still advance by the FULL accumulated interval —
-      // dropping the excess would make playback run slower than real time at
-      // any maxFps below 20. Only the per-call `delta` is re-clamped, so a
-      // single render() invocation never sees a jump larger than the cap;
-      // low maxFps therefore coalesces skipped ticks into fewer, capped-delta
-      // renders instead of losing wall-clock time.
-      const renderDelta = Math.min(MAX_DELTA_SECONDS, pendingDelta);
-      elapsed += pendingDelta;
+      // MAX_DELTA_SECONDS is applied per TICK (line ~239), guarding against a
+      // single huge jump (e.g. the tab was backgrounded and rAF resumes after
+      // seconds). pendingDelta is the sum of already-clamped tick deltas
+      // accumulated across ticks skipped by maxFps pacing, and legitimately
+      // exceeds MAX_DELTA_SECONDS at any maxFps below 20 — that is normal
+      // frame coalescing, not a spike, so it is passed to render() in full.
+      // Re-clamping here would silently slow down every delta-driven effect
+      // (feedback decay, fire, starfield, tunnel, sine-scroller) below 20 FPS,
+      // while renderers that only use `time` would look unaffected (their
+      // `elapsed` still advances correctly) — the exact split Codex review
+      // caught. `renderer.render()` receives one call per rendered tick;
+      // delta-driven renderers must scale their own per-step motion by this
+      // delta, which they already do.
+      const renderDelta = pendingDelta;
       pendingDelta = 0;
+      elapsed += renderDelta;
       renderFrame({ time: elapsed, delta: renderDelta });
     }
   };
