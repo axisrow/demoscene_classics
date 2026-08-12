@@ -214,6 +214,16 @@ camera framing. Landscape and portrait point at the same algorithmic feature.
 
 ## Inspecting a mounted effect
 
+Before mounting, each `Demoscene.<effect>` function exposes a frozen
+`appearanceKeys` array. A host can use it to filter a shared appearance object
+for each effect while keeping strict unknown-key validation enabled:
+
+```js
+const appearanceFor = (effect, shared) => Object.fromEntries(
+  Object.entries(shared).filter(([key]) => effect.appearanceKeys.includes(key))
+);
+```
+
 ```js
 const effect = Demoscene.plasma(canvas, {});
 

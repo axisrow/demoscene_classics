@@ -16,10 +16,15 @@ export function installEffect(definition) {
     ? globalThis.Demoscene
     : {};
 
-  namespace[name] = (target, descriptor) => {
+  const effect = (target, descriptor) => {
     const { config, selection } = resolveDescriptor(definition, descriptor);
     return mountEffect(target, definition.rendererFactory, config, selection);
   };
+  Object.defineProperty(effect, 'appearanceKeys', {
+    value: Object.freeze(Object.keys(definition.configDefaults.appearance)),
+    enumerable: true
+  });
+  namespace[name] = effect;
   globalThis.Demoscene = namespace;
   return namespace[name];
 }
