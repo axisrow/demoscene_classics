@@ -320,8 +320,8 @@
         }
         lastRenderTimestamp = timestamp;
         const renderDelta = Math.min(MAX_DELTA_SECONDS, pendingDelta);
+        elapsed += pendingDelta;
         pendingDelta = 0;
-        elapsed += renderDelta;
         renderFrame({ time: elapsed, delta: renderDelta });
       }
     };

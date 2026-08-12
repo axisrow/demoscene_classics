@@ -1580,6 +1580,47 @@ test('feedback decay is frame-rate-independent (per-second exponent of delta)', 
   assert.equal(found, true, `renderer read-back alpha must equal decayPerSecond ** (delta*speed)`);
 });
 
+test('a low maxFps coalesces ticks without discarding elapsed time (pendingDelta remainder)', async () => {
+  // Regression: re-clamping renderDelta to MAX_DELTA_SECONDS must not discard
+  // the unused remainder — `elapsed` (the `time` given to render()) has to
+  // keep advancing by the FULL accumulated interval every tick, or playback
+  // runs at a fraction of real speed under any maxFps low enough that a
+  // render's pendingDelta exceeds the 50ms clamp (maxFps < 20). Plasma's field
+  // is a pure function of `time` (src/effects/plasma/renderer.js), so two runs
+  // that both cover the same wall-clock span must land on the same final
+  // frame regardless of how the ticks were paced/coalesced along the way.
+  async function finalFramePixels(maxFps) {
+    const environment = createEnvironment();
+    await loadBundle('../dist/effects/plasma.js', environment);
+    const canvas = environment.createCanvas('#demo', 48, 32);
+    environment.sandbox.Demoscene.plasma(canvas, {
+      config: { runtime: { maxFps } }
+    });
+    // One second of a 60 Hz scheduler (17ms/tick).
+    for (let ms = 0; ms <= 1000; ms += 17) environment.flush(ms);
+    // Plasma writes each frame's field into an offscreen pixel buffer (the
+    // canvas that isn't the visible output) via putImageData, then upscales
+    // it onto the output canvas — the buffer holds the raw field samples.
+    const buffer = environment.canvases.find((candidate) => candidate !== canvas);
+    return buffer?.context.lastImage;
+  }
+
+  const throttled = await finalFramePixels(10); // maxFps:10 -> pendingDelta often exceeds the 50ms clamp
+  const unthrottled = await finalFramePixels(60); // renders on nearly every tick, elapsed tracks wall-clock closely
+  assert.ok(throttled && unthrottled, 'both runs must produce a final frame');
+  // Both cover the same ~1s wall-clock span, so their final `time` should be
+  // close (throttle-boundary rounding can shift the very last partial tick by
+  // a few ms either way — that is not the bug). The regression this guards
+  // against made maxFps:10 finish at roughly HALF the real elapsed time, which
+  // desaturates/shifts the plasma field far more than boundary rounding could:
+  // require the mean channel difference to stay small, not exactly zero.
+  let diffSum = 0;
+  for (let i = 0; i < throttled.length; i++) diffSum += Math.abs(throttled[i] - unthrottled[i]);
+  const meanDiff = diffSum / throttled.length;
+  assert.ok(meanDiff < 12,
+    `throttled maxFps must not fall behind real elapsed time (mean channel diff ${meanDiff}, expected < 12)`);
+});
+
 test('feedback resize/reset reinitializes both buffers without stale dimensions', async () => {
   const { canvas, buffers, controller } = await mountFeedback({}, [0, 17], [40, 30]);
   // Buffers reflect the initial CSS×resolution size (resolution defaults to 1).

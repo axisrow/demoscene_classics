@@ -246,13 +246,18 @@ export function mountEffect(target, rendererFactory, config, selection = null) {
         return;
       }
       lastRenderTimestamp = timestamp;
-      // Re-clamp: pendingDelta accumulates already-clamped per-tick deltas
-      // across skipped ticks (maxFps pacing), so their sum can still exceed
-      // MAX_DELTA_SECONDS. The clamp is a hard cap on the delta handed to
-      // render(), not just on each individual tick.
+      // pendingDelta accumulates already-clamped per-tick deltas across ticks
+      // skipped by maxFps pacing, so it can exceed MAX_DELTA_SECONDS even
+      // though every individual tick was capped. `elapsed` (the `time` given
+      // to render()) must still advance by the FULL accumulated interval —
+      // dropping the excess would make playback run slower than real time at
+      // any maxFps below 20. Only the per-call `delta` is re-clamped, so a
+      // single render() invocation never sees a jump larger than the cap;
+      // low maxFps therefore coalesces skipped ticks into fewer, capped-delta
+      // renders instead of losing wall-clock time.
       const renderDelta = Math.min(MAX_DELTA_SECONDS, pendingDelta);
+      elapsed += pendingDelta;
       pendingDelta = 0;
-      elapsed += renderDelta;
       renderFrame({ time: elapsed, delta: renderDelta });
     }
   };
