@@ -1624,6 +1624,33 @@ test('feedback pointer and orbit are normalized and the no-input fallback is det
   controller.destroy();
 });
 
+test('feedback orbit keeps animating on top of an active pointer (?? precedence regression)', async () => {
+  // Regression for `(pointerX ?? 0.5 + orbit)` parsing as `pointerX ?? (0.5 + orbit)`:
+  // that bug hard-locked the centre to the pointer and made the orbit term a
+  // dead computation whenever a pointer was active. With the fix, the centre
+  // is `(pointerX ?? 0.5) + orbit`, so two frames at different `time` values
+  // (same pointer position) must still trace differently.
+  const config = {
+    runtime: { autoStart: false },
+    motion: { orbitSpeedX: 1.3, orbitSpeedY: 0.9, speed: 1 },
+    geometry: { orbitX: 0.4, orbitY: 0.4 }
+  };
+  const env = createEnvironment();
+  await loadBundle('../dist/effects/feedback.js', env);
+  const canvas = env.createCanvas('#demo', 48, 32);
+  const controller = env.sandbox.Demoscene.feedback(canvas, { config });
+  controller.start();
+  env.flush(0);
+  canvas.listeners.get('pointermove')({ clientX: 12, clientY: 8 });
+  env.flush(17);
+  const frameA = canvas.context.traceHash.toString(16).padStart(8, '0');
+  // Advance time without moving the pointer; orbit alone should shift the trace.
+  env.flush(34);
+  const frameB = canvas.context.traceHash.toString(16).padStart(8, '0');
+  assert.notEqual(frameA, frameB, 'orbit motion must keep animating while the pointer is active');
+  controller.destroy();
+});
+
 test('feedback stays bounded over a long fixed-step run (dark background retained)', async () => {
   // Structural bound: every written frame repaints the background source-over
   // first (so the dark base is re-established each step), and the read-back is

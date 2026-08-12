@@ -246,7 +246,11 @@ export function mountEffect(target, rendererFactory, config, selection = null) {
         return;
       }
       lastRenderTimestamp = timestamp;
-      const renderDelta = pendingDelta;
+      // Re-clamp: pendingDelta accumulates already-clamped per-tick deltas
+      // across skipped ticks (maxFps pacing), so their sum can still exceed
+      // MAX_DELTA_SECONDS. The clamp is a hard cap on the delta handed to
+      // render(), not just on each individual tick.
+      const renderDelta = Math.min(MAX_DELTA_SECONDS, pendingDelta);
       pendingDelta = 0;
       elapsed += renderDelta;
       renderFrame({ time: elapsed, delta: renderDelta });

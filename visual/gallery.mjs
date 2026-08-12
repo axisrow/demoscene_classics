@@ -92,7 +92,7 @@ export const GALLERY_MAX_DIFF_PIXEL_RATIO = 0.60;
 //   layout/aspect regression (extra/missing card, broken wrap).
 //
 // `maxDiffPixelRatio` is the pixel-diff ceiling applied to the compared area
-// (the gallery comparator passes VECTOR_MAX_DIFF_PIXEL_RATIO, 0.15).
+// (the gallery comparator passes GALLERY_MAX_DIFF_PIXEL_RATIO, 0.60).
 export function compareGallery(actualBuf, expectedBuf, { maxDiffPixelRatio }) {
   const actual = decodePng(actualBuf);
   const expected = decodePng(expectedBuf);
