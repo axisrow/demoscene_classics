@@ -144,9 +144,9 @@ export function createFeedbackRenderer({ canvas, config }) {
 
       // Newly drawn polygon geometry — the only additive pass.
       const scaledTime = time * config.motion.speed;
-      const centerX = (pointerX ?? 0.5
+      const centerX = ((pointerX ?? 0.5)
         + Math.cos(scaledTime * config.motion.orbitSpeedX) * config.geometry.orbitX * 0.5) * width;
-      const centerY = (pointerY ?? 0.5
+      const centerY = ((pointerY ?? 0.5)
         + Math.sin(scaledTime * config.motion.orbitSpeedY) * config.geometry.orbitY * 0.5) * height;
       const radius = (config.geometry.radius
         + Math.sin(scaledTime * config.geometry.radiusOscillationSpeed) * config.geometry.radiusOscillation)

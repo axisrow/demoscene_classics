@@ -1580,6 +1580,91 @@ test('feedback decay is frame-rate-independent (per-second exponent of delta)', 
   assert.equal(found, true, `renderer read-back alpha must equal decayPerSecond ** (delta*speed)`);
 });
 
+test('a low maxFps does not discard elapsed time (`time`-based effects)', async () => {
+  // Regression: clamping the accumulated pendingDelta before handing it to
+  // render() (and dropping the unused remainder) made `elapsed` — the `time`
+  // given to render() — advance slower than real time whenever maxFps is low
+  // enough that a render's pendingDelta exceeds MAX_DELTA_SECONDS (maxFps <
+  // 20). Plasma's field is a pure function of `time`
+  // (src/effects/plasma/renderer.js), so two runs that both cover the same
+  // wall-clock span must land on nearly the same final frame regardless of
+  // how the ticks were paced/coalesced along the way.
+  async function finalFramePixels(maxFps) {
+    const environment = createEnvironment();
+    await loadBundle('../dist/effects/plasma.js', environment);
+    const canvas = environment.createCanvas('#demo', 48, 32);
+    environment.sandbox.Demoscene.plasma(canvas, {
+      config: { runtime: { maxFps } }
+    });
+    // One second of a 60 Hz scheduler (17ms/tick).
+    for (let ms = 0; ms <= 1000; ms += 17) environment.flush(ms);
+    // Plasma writes each frame's field into an offscreen pixel buffer (the
+    // canvas that isn't the visible output) via putImageData, then upscales
+    // it onto the output canvas — the buffer holds the raw field samples.
+    const buffer = environment.canvases.find((candidate) => candidate !== canvas);
+    return buffer?.context.lastImage;
+  }
+
+  const throttled = await finalFramePixels(10); // maxFps:10 -> pendingDelta often exceeds the 50ms clamp
+  const unthrottled = await finalFramePixels(60); // renders on nearly every tick, elapsed tracks wall-clock closely
+  assert.ok(throttled && unthrottled, 'both runs must produce a final frame');
+  // Both cover the same ~1s wall-clock span, so their final `time` should be
+  // close (throttle-boundary rounding can shift the very last partial tick by
+  // a few ms either way — that is not the bug). The regression this guards
+  // against made maxFps:10 finish at roughly HALF the real elapsed time, which
+  // desaturates/shifts the plasma field far more than boundary rounding could:
+  // require the mean channel difference to stay small, not exactly zero.
+  let diffSum = 0;
+  for (let i = 0; i < throttled.length; i++) diffSum += Math.abs(throttled[i] - unthrottled[i]);
+  const meanDiff = diffSum / throttled.length;
+  assert.ok(meanDiff < 12,
+    `throttled maxFps must not fall behind real elapsed time (mean channel diff ${meanDiff}, expected < 12)`);
+});
+
+test('a low maxFps does not discard delta either (`delta`-driven effects)', async () => {
+  // Codex-review regression (round 2): an earlier fix advanced `elapsed`
+  // (`time`) by the full accumulated pendingDelta but still re-clamped the
+  // per-call `delta` to MAX_DELTA_SECONDS and dropped the remainder. That
+  // silently slowed every delta-driven effect (feedback decay, fire,
+  // starfield, tunnel, sine-scroller) below maxFps:20, even though `time`
+  // (and so plasma, the previous regression test) looked correct. The fix:
+  // pendingDelta is not re-clamped at all — the whole accumulated interval is
+  // handed to render() as `delta`, exactly like `time`. Verify via feedback's
+  // read-back alpha (a pure function of the summed `delta`s it receives, see
+  // "feedback decay is frame-rate-independent" above): total decay over ~1s
+  // of wall-clock time must match ~1s of accumulated delta, at any maxFps.
+  async function totalDeltaSeconds(maxFps) {
+    const decay = 0.4;
+    const environment = createEnvironment();
+    await loadBundle('../dist/effects/feedback.js', environment);
+    const canvas = environment.createCanvas('#demo', 48, 32);
+    const controller = environment.sandbox.Demoscene.feedback(canvas, {
+      config: { runtime: { maxFps }, feedback: { decayPerSecond: decay }, motion: { speed: 1 } }
+    });
+    // 3 seconds of a 60 Hz scheduler so maxFps:5 (200ms/render) still gets
+    // several renders in the window, each with a pendingDelta well above the
+    // 50ms clamp.
+    for (let ms = 0; ms <= 3000; ms += 17) environment.flush(ms);
+    const buffers = environment.canvases.filter((candidate) => candidate !== canvas);
+    let total = 0;
+    for (const buffer of buffers) {
+      for (const op of buffer.context.compositeOps) {
+        if (op.op === 'globalAlpha') total += Math.log(op.value) / Math.log(decay);
+      }
+    }
+    controller.destroy();
+    return total;
+  }
+
+  const lowFps = await totalDeltaSeconds(5); // pendingDelta reaches ~200ms per render, well above the 50ms clamp
+  const highFps = await totalDeltaSeconds(60);
+  // Regression discarded everything past 50ms per rendered interval (a small
+  // fraction of real time at maxFps:5); require the low-maxFps total to stay
+  // close to the high-maxFps total, not collapse to a small fraction of it.
+  assert.ok(lowFps > highFps * 0.8,
+    `low maxFps must not discard accumulated delta (maxFps:5 totalled ${lowFps}s vs maxFps:60's ${highFps}s)`);
+});
+
 test('feedback resize/reset reinitializes both buffers without stale dimensions', async () => {
   const { canvas, buffers, controller } = await mountFeedback({}, [0, 17], [40, 30]);
   // Buffers reflect the initial CSS×resolution size (resolution defaults to 1).
@@ -1621,6 +1706,33 @@ test('feedback pointer and orbit are normalized and the no-input fallback is det
   envPointer.flush(17);
   const withPointer = canvas.context.traceHash.toString(16).padStart(8, '0');
   assert.notEqual(withPointer, a.slice('vector:'.length), 'pointer input must move the centre');
+  controller.destroy();
+});
+
+test('feedback orbit keeps animating on top of an active pointer (?? precedence regression)', async () => {
+  // Regression for `(pointerX ?? 0.5 + orbit)` parsing as `pointerX ?? (0.5 + orbit)`:
+  // that bug hard-locked the centre to the pointer and made the orbit term a
+  // dead computation whenever a pointer was active. With the fix, the centre
+  // is `(pointerX ?? 0.5) + orbit`, so two frames at different `time` values
+  // (same pointer position) must still trace differently.
+  const config = {
+    runtime: { autoStart: false },
+    motion: { orbitSpeedX: 1.3, orbitSpeedY: 0.9, speed: 1 },
+    geometry: { orbitX: 0.4, orbitY: 0.4 }
+  };
+  const env = createEnvironment();
+  await loadBundle('../dist/effects/feedback.js', env);
+  const canvas = env.createCanvas('#demo', 48, 32);
+  const controller = env.sandbox.Demoscene.feedback(canvas, { config });
+  controller.start();
+  env.flush(0);
+  canvas.listeners.get('pointermove')({ clientX: 12, clientY: 8 });
+  env.flush(17);
+  const frameA = canvas.context.traceHash.toString(16).padStart(8, '0');
+  // Advance time without moving the pointer; orbit alone should shift the trace.
+  env.flush(34);
+  const frameB = canvas.context.traceHash.toString(16).padStart(8, '0');
+  assert.notEqual(frameA, frameB, 'orbit motion must keep animating while the pointer is active');
   controller.destroy();
 });
 

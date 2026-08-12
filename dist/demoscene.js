@@ -3032,8 +3032,8 @@ void main() {
           resetContextState(context);
         }
         const scaledTime = time * config.motion.speed;
-        const centerX = (pointerX ?? 0.5 + Math.cos(scaledTime * config.motion.orbitSpeedX) * config.geometry.orbitX * 0.5) * width;
-        const centerY = (pointerY ?? 0.5 + Math.sin(scaledTime * config.motion.orbitSpeedY) * config.geometry.orbitY * 0.5) * height;
+        const centerX = ((pointerX ?? 0.5) + Math.cos(scaledTime * config.motion.orbitSpeedX) * config.geometry.orbitX * 0.5) * width;
+        const centerY = ((pointerY ?? 0.5) + Math.sin(scaledTime * config.motion.orbitSpeedY) * config.geometry.orbitY * 0.5) * height;
         const radius = (config.geometry.radius + Math.sin(scaledTime * config.geometry.radiusOscillationSpeed) * config.geometry.radiusOscillation) * config.feedback.scalePerSecond ** (time * config.motion.speed) * shortSide;
         context.globalCompositeOperation = "lighter";
         for (let pass = 0; pass < config.geometry.passes; pass++) {
