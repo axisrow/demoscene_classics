@@ -335,6 +335,18 @@ test('the aggregate bundle installs all ten effects on one namespace', async () 
   assert.equal(installed, expected);
 });
 
+test('effect functions expose their accepted appearance keys', async () => {
+  const environment = createEnvironment();
+  await loadBundle('../dist/demoscene.js', environment);
+
+  for (const [name, module, exportName] of EFFECTS) {
+    const definition = (await import(`../src/effects/${module}`))[exportName];
+    const keys = environment.sandbox.Demoscene[name].appearanceKeys;
+    assert.deepEqual(Array.from(keys), Object.keys(definition.configDefaults.appearance), name);
+    assert.equal(Object.isFrozen(keys), true, `${name} appearanceKeys must be immutable`);
+  }
+});
+
 test('complete and standalone bundles share one scheduler', async () => {
   for (const mode of ['complete', 'standalone']) {
     const environment = createEnvironment();
@@ -1819,4 +1831,3 @@ test('feedback honors explicit skin and config overrides', async () => {
   assert.equal(sawDecayAlpha, true, 'explicit decayPerSecond must drive the read-back alpha');
   cfgController.destroy();
 });
-

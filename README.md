@@ -229,6 +229,21 @@ The public bundle filenames and the named `Demoscene.<effect>()` functions are
 unchanged across the v2 → v3 break. Standalone bundles merge onto the same
 shared scheduler when loaded together.
 
+Each effect function exposes a frozen `appearanceKeys` array for filtering one
+shared appearance object without duplicating the effect schemas:
+
+```js
+const appearanceFor = (effect, shared) => Object.fromEntries(
+  Object.entries(shared).filter(([key]) => effect.appearanceKeys.includes(key))
+);
+
+Demoscene.metaballs(canvas, {
+  config: { appearance: appearanceFor(Demoscene.metaballs, sharedAppearance) }
+});
+```
+
+Unknown keys passed to `config.appearance` remain validation errors.
+
 ## Development
 
 ```sh
